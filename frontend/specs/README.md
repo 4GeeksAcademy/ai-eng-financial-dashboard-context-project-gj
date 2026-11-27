@@ -1,105 +1,204 @@
 # Contrato API del dashboard
 
-Esta guia relaciona las tres funcionalidades con sus endpoints, tipos TypeScript, restricciones y comportamiento esperado de la UI.
+Esta guia relaciona las tres funcionalidades con los endpoints que consumen, sus tipos TypeScript, los valores validos de cada parametro, casos limite y lo que debe mostrar la UI. Los requisitos del PM son la fuente de verdad. Las diferencias con la API estan en `dashboard-api-alignment.md` (desajustes D1 a D14) y la especificacion detallada de F3 esta en `funcionalidad-3-comparativa.md`.
 
-## Estado de verificacion de rutas
+> **Estado:** solo especificacion. En esta iteracion no hay componentes React ni llamadas a la API implementadas.
 
-Las rutas y parametros se verificaron contra el OpenAPI generado en vivo por el backend local (`/openapi.json`, el esquema que presenta `/docs`). Se confirmaron `GET /api/metrics/facets`, `GET /api/metrics`, `GET /api/metrics/alerts` y `GET /api/metrics/categories/top`, junto con sus parametros, enums, formatos, defaults y limites. Esta verificacion confirma el backend local de este workspace; no implica que una instancia desplegada tenga la misma version.
+## Verificacion de rutas
 
-Los tipos referenciados estan en `api-types.ts`, `param-types.ts` y `../src/lib/financial-types.ts`.
+Rutas, parametros, enums, defaults y limites se verificaron contra `/openapi.json`, el esquema que sirve `/docs` en el backend local (`http://localhost:8000/docs`). Esta verificacion confirma el backend de este workspace, con datos generados; no implica que una instancia desplegada tenga la misma version.
+
+Endpoints del esquema usados por estas funcionalidades:
+
+| Metodo y ruta | Parametros de query | Respuesta 200 |
+| --- | --- | --- |
+| `GET /api/metrics` | `start_date`, `end_date`, `category`, `operation_type` | `FinancialMovement[]` |
+| `GET /api/metrics/facets` | ninguno | `MetricsFacets` |
+| `GET /api/metrics/alerts` | `threshold`, `group_by`, `start_date`, `end_date`, `business_type` | `MetricsAlert[]` |
+| `GET /api/metrics/categories/top` | `operation_type`, `limit`, `start_date`, `end_date`, `business_type` | `TopCategoryItem[]` |
+
+Otros endpoints del esquema (`/api/metrics/summary`, `/comparison`, `/b2b`, `/b2c`, `/health`) no son necesarios para estas tres funcionalidades.
+
+## Tipos TypeScript
+
+| Tipo | Archivo | Uso |
+| --- | --- | --- |
+| `DateRangeFilter` | `param-types.ts` | Query de rango de fechas |
+| `AlertsParams` | `param-types.ts` | Query de `GET /api/metrics/alerts` |
+| `TopCategoriesParams` | `param-types.ts` | Query de `GET /api/metrics/categories/top` |
+| `FacetsResponse` | `api-types.ts` | Respuesta de `GET /api/metrics/facets` |
+| `AlertEntry`, `AlertsResponse` | `api-types.ts` | Filas y lista de `GET /api/metrics/alerts` |
+| `CategoryEntry`, `TopCategoriesResponse` | `api-types.ts` | Filas y lista de `GET /api/metrics/categories/top` |
+| `FinancialMovement` | `../src/lib/financial-types.ts` | Fila de `GET /api/metrics` |
+| `OperationType`, `Category`, `BusinessType`, `GroupBy` | `../src/lib/financial-types.ts` | Enums de los parametros |
+
+`FinancialMovement` no esta en `api-types.ts`; vive en `src/lib/financial-types.ts`. Los tipos de respuesta de `api-types.ts` no incluyen `null` como valor de campo.
 
 ## 1. Filtro por rango de fechas
 
 ### Endpoints y tipos
 
-| Metodo y ruta | Query TypeScript | Respuesta TypeScript | Uso |
+| Peticion | Query TypeScript | Respuesta TypeScript | Uso |
 | --- | --- | --- | --- |
-| `GET /api/metrics/facets` | Ninguno | `FacetsResponse` | Da `min_date` y `max_date` para acotar el selector; tambien devuelve los valores disponibles de operacion, segmento y categoria. |
-| `GET /api/metrics` | `DateRangeFilter` (subconjunto de sus query params) | `FinancialMovement[]` | Devuelve movimientos filtrados que alimentan los indicadores y graficos actuales. |
+| `GET /api/metrics/facets` | ninguna | `FacetsResponse` | Limites `min_date` y `max_date` del rango disponible. |
+| `GET /api/metrics` | `DateRangeFilter` | `FinancialMovement[]` | Movimientos filtrados que alimentan KPIs y graficos. |
 
-`DateRangeFilter` solo tipa las fechas usadas por esta funcionalidad. `/api/metrics` tambien admite `category` y `operation_type`, pero no forman parte del filtro de rango documentado aqui. `/api/metrics/facets` no acepta fechas ni filtra resultados.
+```ts
+// Peticion: query opcional
+const params: DateRangeFilter = { start_date: "2026-01-01", end_date: "2026-03-31" }
+
+// Respuesta de GET /api/metrics/facets
+const facets: FacetsResponse = {
+  operation_types: ["income", "outcome"],
+  business_types: ["B2B", "B2C"],
+  categories: ["suppliers", "sales", "operational", "administrative", "others"],
+  min_date: "2025-11-01",
+  max_date: "2026-10-28",
+}
+```
 
 ### Parametros y restricciones
 
-| Parametro | Tipo | Requerido | Valores y restricciones |
+| Parametro | Tipo | Requerido | Valores validos |
 | --- | --- | --- | --- |
-| `start_date` | `string` | No | Fecha `YYYY-MM-DD`; inclusiva. El API acepta cualquier fecha valida, incluso fuera de facets. La UI limita el calendario a `min_date`..`max_date`. |
-| `end_date` | `string` | No | Fecha `YYYY-MM-DD`; inclusiva. Mismas restricciones que `start_date`. |
+| `start_date` | `string` | No | Fecha `YYYY-MM-DD`, inclusiva. La API acepta cualquier fecha valida; la UI limita el calendario a `min_date`..`max_date`. |
+| `end_date` | `string` | No | Fecha `YYYY-MM-DD`, inclusiva. Mismas reglas que `start_date`. |
+| `category` | `Category` | No | Solo en `GET /api/metrics`. No forma parte de este filtro. |
+| `operation_type` | `OperationType` | No | Solo en `GET /api/metrics`. No forma parte de este filtro. |
 
-Cada extremo se puede enviar por separado. Omitir ambos significa todos los movimientos disponibles. FastAPI valida que las fechas sean fechas; el orden inicio/fin no se valida en el endpoint de movimientos. La UI debe impedir `start_date > end_date` y omitir claves no seleccionadas al crear el query string.
+Ambas fechas vacias significan todos los datos disponibles. Si una fecha esta vacia, no se envia en la query: no se envian `undefined` ni `null`. `/api/metrics/facets` no recibe ni aplica el rango.
 
-### Casos limite y UI
+### Casos limite
 
-| Caso | Comportamiento esperado de la UI |
+| Caso | Comportamiento esperado |
 | --- | --- |
-| Ambas fechas omitidas | Mostrar "Todo el periodo disponible" y consultar sin `start_date` ni `end_date`; no sustituirlas silenciosamente por las fechas de facets. |
-| Solo una fecha definida | Tratarla como limite abierto e inclusivo; conservar el otro extremo vacio. |
-| Fecha inicial posterior a la final | Marcar el rango como invalido, explicar el error junto al control y no enviar la consulta. El endpoint no garantiza esa validacion y el filtro puede devolver una lista vacia. |
-| Rango valido sin movimientos (por ejemplo, fechas fuera del conjunto disponible) | Mostrar estado vacio de datos, no un error de red; mantener los controles para cambiar el rango. |
+| Ambas fechas vacias | Consultar sin `start_date` ni `end_date`. Mostrar "Todo el periodo disponible". No sustituir por `min_date` ni `max_date`. |
+| Fecha inicial posterior a la final | No enviar la peticion. Mostrar el error junto a los inputs ("La fecha inicial no puede ser posterior a la fecha final."). |
+| Fecha escrita a mano fuera de `min_date`..`max_date` | Mostrar aviso y no enviar la consulta (supuesto de la spec). |
+| `GET /api/metrics/facets` falla | Mostrar "Rango no disponible" y mantener los inputs activos; el filtro no se bloquea. |
+| Rango valido sin movimientos | Mostrar estado vacio de datos, no un error de red. Mantener los controles. |
+
+### Lo que debe mostrar la UI
+
+- Dos inputs de fecha (inicio y fin) en la parte superior del dashboard, entre el encabezado y los KPIs.
+- Texto cerca de los inputs con el rango disponible: "Datos disponibles: `min_date` a `max_date`".
+- El rango filtra todos los datos que se muestran: KPIs, graficos mensuales y los datos de F2 y F3.
+- El encabezado muestra el periodo derivado del rango, no la constante `2024 - Full Year`.
 
 ## 2. Tabla de alertas de anomalias
 
 ### Endpoint y tipos
 
-| Metodo y ruta | Query TypeScript | Respuesta TypeScript |
+| Peticion | Query TypeScript | Respuesta TypeScript |
 | --- | --- | --- |
 | `GET /api/metrics/alerts` | `AlertsParams` (incluye `DateRangeFilter`) | `AlertsResponse` (`AlertEntry[]`) |
 
+```ts
+// Peticion con los valores por defecto de producto
+const params: AlertsParams = { threshold: 0.3, group_by: "month" }
+
+// Respuesta: una fila por periodo con alerta
+const rows: AlertsResponse = [
+  { period: "2026-03", outcome_total: 88076.9, baseline_average: 59977.58, increase_ratio: 0.4685 },
+]
+```
+
 ### Parametros y restricciones
 
-| Parametro | Tipo | Requerido | Valores y restricciones |
+| Parametro | Tipo | Requerido | Valores validos |
 | --- | --- | --- | --- |
-| `threshold` | `number` | No | Decimal >= 0; default `0.3`; no hay maximo documentado. Se emite alerta solo si el aumento relativo es estrictamente mayor al umbral. |
-| `group_by` | `GroupBy` | No | `day`, `week` o `month`; default `month`. |
-| `start_date` | `string` | No | Fecha `YYYY-MM-DD`, inclusiva. |
-| `end_date` | `string` | No | Fecha `YYYY-MM-DD`, inclusiva. |
-| `business_type` | `BusinessType` | No | `B2B` o `B2C`; omitido agrega ambos segmentos. |
+| `threshold` | `number` | No | API: numero `>= 0`, sin maximo, por defecto `0.3`. Producto (PM): `0.01` a `1.0` inclusive, por defecto `0.3`. El rango de producto se valida en cliente. |
+| `group_by` | `GroupBy` | No | `day`, `week` o `month`; por defecto `month`. Determina el formato de `period`. |
+| `start_date` | `string` | No | `YYYY-MM-DD`, inclusiva. |
+| `end_date` | `string` | No | `YYYY-MM-DD`, inclusiva. |
+| `business_type` | `BusinessType` | No | `B2B` o `B2C`; omitido = todos los segmentos. |
 
-El response es una lista de filas `AlertEntry`: `period`, `outcome_total`, `baseline_average` e `increase_ratio`. `increase_ratio` es decimal (`0.3` = `30 %`). `period` es `YYYY-MM-DD` para `day`, `YYYY-Www` para `week` y `YYYY-MM` para `month`. No hay campos de severidad, categoria, causa o recomendacion.
+`period` tiene formato `YYYY-MM-DD` para `day`, `YYYY-Www` (semana ISO) para `week` y `YYYY-MM` para `month`. `increase_ratio` es decimal: `0.3` equivale a 30 %.
 
-### Casos limite y UI
+### Casos limite
 
-| Caso | Comportamiento esperado de la UI |
+| Caso | Comportamiento esperado |
 | --- | --- |
-| Respuesta `[]`, incluyendo periodos sin baseline historico o con baseline cero | Mostrar la tabla vacia con un mensaje como "No hay anomalias para este periodo"; no tratarlo como error. |
-| El aumento es exactamente igual a `threshold` | No incluir alerta porque el backend usa comparacion estricta `>`; no redondear antes de decidir si una fila califica. |
-| `threshold < 0`, valor de `group_by` no admitido o fecha mal formada | La API rechaza el parametro (HTTP 422); mostrar error de consulta y no presentar resultados anteriores como si correspondieran a los nuevos filtros. |
-| El usuario filtra por un segmento sin alertas | Mostrar estado vacio de ese filtro, manteniendo visible el segmento seleccionado. |
+| `[]` con HTTP 200 | Mostrar el mensaje de estado vacio. No es un error ni la tabla desaparece. |
+| `increase_ratio` igual a `threshold` | No es alerta: la comparacion es estricta (`>`). |
+| Valor de umbral no numerico, vacio, `0`, menor que `0.01` o mayor que `1.0` | No enviar la peticion. Mostrar el error del campo y mantener el ultimo umbral valido. |
+| HTTP 422 (por ejemplo, `group_by` no admitido o fecha mal formada) | Mostrar error de consulta. No presentar resultados anteriores como si correspondieran a la nueva consulta. |
+| Los 3 primeros periodos de la serie | No generan alerta: no tienen media previa completa (decision de la spec, ver D4). |
 
-Decision de UI: usar por defecto `group_by=month`, `threshold=0.3` y omitir `business_type` (ambos segmentos). Esta iteracion no expone controles para cambiar esos valores.
+**Pendiente (D4):** el PM pide la media movil de los 3 periodos anteriores. El backend promedia todos los anteriores. Es un bloqueo de decision del PM: ajustar el backend o calcular en cliente.
 
-## 3. Comparacion de categorias B2B vs B2C
+### Lo que debe mostrar la UI
+
+- Seccion propia debajo de los graficos existentes.
+- Input de umbral: etiqueta visible, valor inicial `0.3`, texto de ayuda con el rango `0.01` a `1.0`, error por campo cuando el valor es invalido.
+- Tabla con cuatro columnas: periodo, "Outcome del periodo" (`outcome_total`), "Media movil (3 anteriores)" (`baseline_average`) e "Incremento" (`increase_ratio` multiplicado por 100 y mostrado como porcentaje).
+- Estado de carga con esqueleto, estado vacio con mensaje explicito y error con `role="alert"`.
+- Encabezado de la tabla con el umbral aplicado, no el escrito.
+
+## 3. Comparacion de ingresos B2B vs B2C
 
 ### Endpoints y tipos
 
-La API no devuelve una comparacion conjunta. La UI hace dos peticiones al mismo endpoint y las conserva separadas:
+| Peticion | Query TypeScript | Respuesta TypeScript | Uso |
+| --- | --- | --- | --- |
+| `GET /api/metrics/facets` | ninguna | `FacetsResponse` | Catalogo de categorias y limites de fecha. |
+| `GET /api/metrics/categories/top?operation_type=income&limit=5&business_type=B2B` | `TopCategoriesParams` | `TopCategoriesResponse` | Seccion B2B. |
+| `GET /api/metrics/categories/top?operation_type=income&limit=5&business_type=B2C` | `TopCategoriesParams` | `TopCategoriesResponse` | Seccion B2C. |
 
-| Metodo y ruta | Query TypeScript | Respuesta TypeScript |
-| --- | --- | --- |
-| `GET /api/metrics/categories/top?business_type=B2B` | `TopCategoriesParams` con `business_type: "B2B"` | `TopCategoriesResponse` (`CategoryEntry[]`) |
-| `GET /api/metrics/categories/top?business_type=B2C` | `TopCategoriesParams` con `business_type: "B2C"` | `TopCategoriesResponse` (`CategoryEntry[]`) |
+```ts
+// Peticion de la seccion B2B (la seccion B2C cambia business_type)
+const b2b: TopCategoriesParams = {
+  operation_type: "income",
+  limit: 5,
+  business_type: "B2B",
+  start_date: "2026-01-01",
+  end_date: "2026-03-31",
+}
 
-Las dos consultas deben compartir `start_date`, `end_date`, `operation_type` y `limit`. `CategoryEntry` no incluye `business_type`; el segmento corresponde a la peticion que produjo cada lista.
+// Respuesta: CategoryEntry por categoria, ordenada por total_amount descendente
+const rows: TopCategoriesResponse = [
+  { category: "sales", operation_type: "income", total_amount: 557903.97 },
+  { category: "others", operation_type: "income", total_amount: 57636.75 },
+]
+```
+
+El segmento lo define la peticion, no la fila: `CategoryEntry` no incluye `business_type`.
 
 ### Parametros y restricciones
 
-| Parametro | Tipo | Requerido por API | Valores y restricciones |
+| Parametro | Tipo | Requerido | Valores validos |
 | --- | --- | --- | --- |
-| `business_type` | `BusinessType` | No | `B2B` o `B2C`; para esta comparacion la UI debe enviarlo explicitamente en cada peticion, una por segmento. |
-| `operation_type` | `OperationType` | No | `income` o `outcome`; default `outcome`. |
-| `limit` | `number` | No | Entero de `1` a `20`; default `5`. La UI pide top 5 en ambos segmentos. |
-| `start_date` | `string` | No | Fecha `YYYY-MM-DD`, inclusiva. |
-| `end_date` | `string` | No | Fecha `YYYY-MM-DD`, inclusiva. |
+| `operation_type` | `OperationType` | No en la API | `income` (la comparativa lo envia siempre); la API tiene por defecto `outcome`. |
+| `limit` | `number` (entero) | No en la API | Entero de `1` a `20`; por defecto `5`. La comparativa envia `5`. TypeScript no expresa entero ni rango; la validacion se hace en el cliente. |
+| `business_type` | `BusinessType` | No en la API | `B2B` o `B2C`. La comparativa envia uno por peticion. |
+| `start_date` | `string` | No | `YYYY-MM-DD`, inclusiva. Mismo filtro de la funcionalidad 1. |
+| `end_date` | `string` | No | `YYYY-MM-DD`, inclusiva. Mismo filtro de la funcionalidad 1. |
 
-Las categorias validas son `suppliers`, `sales`, `operational`, `administrative` y `others`. Cada respuesta es una lista ordenada por `total_amount` descendente y puede tener menos filas que `limit`.
+Categorias validas: `suppliers`, `sales`, `operational`, `administrative`, `others`. Con `limit=5` la lista cubre todas las categorias del segmento, porque solo existen cinco.
 
-### Casos limite y UI
+Decision de categorias (D12): `GET /api/metrics/facets` devuelve categorias globales, sin separar por segmento ni por operacion. Por eso facetas sirve como catalogo y las filas de cada segmento salen de `categories/top`. Pendiente de aprobacion del PM.
 
-| Caso | Comportamiento esperado de la UI |
+### Calculo
+
+- `total_grupo` = suma de `total_amount` de las filas de un segmento.
+- `porcentaje_fila` = `total_amount / total_grupo * 100`, con un decimal (formato `NN.N %`).
+- Si `total_grupo` es `0` o la lista esta vacia, el porcentaje se muestra como `—`.
+- Los porcentajes pueden no sumar exactamente 100.0 por redondeo.
+
+### Casos limite
+
+| Caso | Comportamiento esperado |
 | --- | --- |
-| Una respuesta no incluye una categoria que si aparece en la otra lista | Mostrar la categoria en la comparacion y marcar el lado ausente como "No incluida en top 5"; no afirmar que el total es cero porque la categoria pudo quedar fuera del limite. |
-| Una peticion falla y la otra tiene exito | Mostrar estado de error para la comparacion completa y ofrecer reintento; no presentar una comparacion parcial como si ambos segmentos se hubieran consultado. |
-| Una o ambas listas son `[]` con HTTP 200 | Mostrar estado sin categorias para la lista vacia. Si la otra tiene filas, mostrar esas categorias y marcar el lado vacio como "Sin resultados". |
-| `limit` no es entero o queda fuera de `1..20`, o `business_type`/`operation_type` no es valido | La API rechaza la peticion (HTTP 422); mostrar error de consulta. No transformar silenciosamente un parametro invalido. |
+| Un segmento devuelve `[]` con HTTP 200 | Mostrar "No hay ingresos B2B (o B2C) en el periodo seleccionado." en su panel. No es un error. |
+| Una peticion falla y la otra responde | Error completo de la comparativa con "Reintentar". El grafico no se muestra con un solo segmento. |
+| Rango de fechas invalido (inicio posterior al fin) | No enviar peticiones. Mostrar el error del filtro y "Corrige el rango de fechas para ver los ingresos." en las secciones. |
+| Categoria de `categories/top` que no esta en el catalogo de facetas | No mostrarla (las filas se filtran al catalogo). |
+| Total del segmento igual a `0` | Porcentajes en `—`; la fila total muestra `0`. |
 
-Decision de UI: comparar gastos (`operation_type=outcome`) con `limit=5`. La fila final se forma en el cliente a partir de la union de categorias recibidas y se ordena con el orden fijo de `Category`; la API no calcula un total combinado ni un delta B2B menos B2C.
+### Lo que debe mostrar la UI
+
+- Pagina propia, abierta desde un boton "Comparativa de ingresos B2B vs B2C" en el dashboard, con boton "Volver al dashboard". No hay enrutador; la navegacion es un cambio de vista dentro de `App` (pendiente de decision si se quiere URL propia).
+- Filtro de fechas (mismo `DateRangeFilter`) con el rango disponible de facets.
+- Dos secciones en paralelo, B2B y B2C. Cada una: tabla con categoria (etiqueta en español: Ventas, Otros, Proveedores, Operativo, Administrativo), total de ingresos y porcentaje sobre el total del segmento, y una fila de total.
+- Un unico grafico debajo de las dos secciones que compara el total de ingresos de B2B frente a B2C. Los datos del grafico son los mismos totales de las tablas. Contenedor visual con `aria-hidden` y tabla `sr-only` equivalente.
+- Estados de carga, vacio y error por seccion, con reintento solo en la seccion afectada; el grafico muestra error completo si falla una peticion.
