@@ -10,7 +10,7 @@ Este documento describe la composicion actual del dashboard y los componentes pr
 
 La implementacion actual no obtiene facets, no filtra por fechas, no muestra alertas, no tiene paneles de ingresos por segmento ni la pagina comparativa. El periodo del encabezado tambien esta fijado a `2024 - Full Year`; al conectar el filtro debe derivarse del rango seleccionado, no de una constante.
 
-El proyecto no tiene enrutador: `frontend/package.json` no incluye `react-router` ni equivalente. La pagina nueva de la seccion 4 requiere resolver el enrutado (ver "Decision pendiente de enrutado").
+El proyecto no tiene enrutador: `frontend/package.json` no incluye `react-router` ni equivalente. La pagina nueva de la funcionalidad 3 requiere resolver el enrutado (ver "Decision pendiente de enrutado").
 
 ## Componentes compartidos
 
@@ -54,7 +54,7 @@ Los tipos de rango existentes estan en `param-types.ts`; el contrato de respuest
 - El rango disponible (fecha mas antigua y mas reciente del dataset) se muestra como texto cerca de los inputs, por ejemplo "Datos disponibles: 2025-01-03 a 2026-11-27". Procede de `min_date` y `max_date` de `GET /api/metrics/facets`.
 - El filtro afecta a **todos los datos que se muestran actualmente** en la pagina, no solo a algunos widgets.
 
-**Alcance del filtro:** cada cambio de rango vuelve a solicitar `GET /api/metrics` con `start_date` y/o `end_date`. Los KPIs (`KPIRow`), `IncomeOutcomeChart` y `ProfitPercentChart` se calculan a partir de esa respuesta filtrada. La pagina comparativa (seccion 4) y los paneles de la seccion 3 usan el mismo rango, y la tabla de alertas (seccion 2) tambien lo recibe como `start_date` y `end_date`.
+**Alcance del filtro:** cada cambio de rango vuelve a solicitar `GET /api/metrics` con `start_date` y/o `end_date`. Los KPIs (`KPIRow`), `IncomeOutcomeChart` y `ProfitPercentChart` se calculan a partir de esa respuesta filtrada. La pagina comparativa y los paneles de la funcionalidad 3 usan el mismo rango, y la tabla de alertas (seccion 2) tambien lo recibe como `start_date` y `end_date`.
 
 **Diferencia con el codigo actual:** `App.tsx` solicita `GET /api/metrics` sin fechas y no consulta facets. Esta funcionalidad requiere cambiar esa carga para pasar el rango. Esta spec no modifica codigo.
 
@@ -170,148 +170,14 @@ interface AlertsTableProps {
 
 `AlertsParams` describe el query completo, incluyendo `group_by` y `business_type`; el contenedor aplica los defaults de producto anteriores.
 
-## 3. Ingresos por categoria: paneles B2B y B2C
+## 3. Comparativa de ingresos B2B vs B2C (F3)
 
-> **Superada:** esta seccion describe el diseno anterior. La especificacion vigente esta en `funcionalidad-3-comparativa.md`.
+Especificacion vigente en `funcionalidad-3-comparativa.md`. Resumen:
 
-**Cambio respecto a la version anterior:** la tabla combinada de gastos (`operation_type=outcome`) se sustituye por dos paneles de ingresos (`operation_type=income`), uno por segmento. El requisito del PM indica ingresos, no gastos, y paneles separados.
-
-### `IncomeCategoryPanel` (propuesto)
-
-**Ubicacion:** `frontend/src/components/dashboard/income-category-panel.tsx`. Se renderiza dos veces en el contenedor, con `businessType="B2B"` y `businessType="B2C"`.
-
-**Responsabilidad:** mostrar, para un segmento, cada categoria de ingreso con su total y su porcentaje sobre el total del segmento. Enlaza a la pagina de la seccion 4.
-
-**Props:**
-
-| Prop | Tipo | Obligatoria | Por defecto | Descripcion |
-| --- | --- | --- | --- | --- |
-| `businessType` | `BusinessType` | Si | — | Segmento del panel (`B2B` o `B2C`). Solo define el titulo y el enlace; no vuelve a consultar la API. |
-| `rows` | `TopCategoriesResponse` | Si | — | Filas devueltas por la solicitud de ese segmento. |
-| `loading` | `boolean` | No | `false` | Muestra el estado de carga. |
-| `error` | `string \| null` | No | `null` | Mensaje de error de la solicitud de ese segmento. |
-| `onRetry` | `() => void` | No | — | Reintenta la solicitud del segmento. Si no se pasa, no se muestra el boton. |
-| `comparisonHref` | `string` | Si | — | Enlace a la pagina comparativa, con el rango activo en la query string. |
-
-```ts
-interface IncomeCategoryPanelProps {
-	businessType: BusinessType
-	rows: TopCategoriesResponse
-	loading?: boolean
-	error?: string | null
-	onRetry?: () => void
-	comparisonHref: string
-}
-```
-
-**Origen de datos:** el contenedor hace `GET /api/metrics/categories/top?operation_type=income&business_type=<B2B|B2C>&limit=20` y, si hay rango, agrega `start_date` y `end_date`. Las dos solicitudes se lanzan en paralelo y cada una alimenta solo su panel.
-
-**Columnas:** categoria (texto legible: "Sales", "Others"; las claves tecnicas se mantienen en la API), total (`total_amount`, con `formatCurrency`) y porcentaje sobre el total del segmento.
-
-**Calculo del porcentaje:** segun `dashboard-api-alignment.md`, seccion 3:
-
-- `total_grupo` = suma de `total_amount` de todas las filas del panel.
-- `porcentaje_fila` = `total_amount / total_grupo * 100`, redondeado a un decimal (mitad hacia arriba), formato `NN.N %`.
-- Si `total_grupo` es `0` o `rows` esta vacio, el porcentaje se muestra como `—`.
-- Los porcentajes pueden sumar un valor distinto de 100.0 por redondeo; es esperado.
-
-**Orden de filas:** el orden de la API (`total_amount` descendente). Si dos filas tienen el mismo total, se mantiene el orden devuelto por la API.
-
-**Estados:**
-
-- **Carga:** `Skeleton` con la forma de la tabla (cabecera y dos filas). Se usa `Card` como contenedor, sin tarjeta anidada.
-- **Vacio:** `rows` es `[]` con HTTP 200. Mensaje "No hay ingresos en el periodo seleccionado para este segmento." No se muestra como error.
-- **Error:** mensaje "No se pudieron cargar los ingresos de B2B." (o B2C) con boton "Reintentar" si `onRetry` existe. Se usa `role="alert"` para anunciarlo.
-- **Normal:** tabla con las filas, el total del segmento en el pie de la tabla y el enlace a la pagina comparativa.
-
-**Consistencia entre paneles:** si una de las dos solicitudes falla, solo ese panel muestra error; el otro conserva sus datos. Esto difiere de la version anterior, que mostraba error en toda la comparacion (ver dudas). La pagina comparativa de la seccion 4 sí muestra error completo si falla cualquiera de sus dos solicitudes.
-
-**Accesibilidad:** la tabla usa `<caption>` con el nombre del segmento, cabeceras `<th scope="col">` y el porcentaje como texto (no solo como barra visual).
-
-**Criterios de aceptacion:**
-
-1. Hay dos paneles, B2B y B2C, cada uno con su propia solicitud `operation_type=income&business_type=<segmento>`.
-2. Ninguna fila muestra gastos (`operation_type=outcome`).
-3. Cada fila muestra categoria, total y porcentaje; el porcentaje se calcula sobre la suma del segmento y no sobre el total global.
-4. Un segmento sin filas muestra el estado vacio, no cero ni error.
-5. Si falla una solicitud, solo su panel muestra error y ofrece reintento.
-6. Las filas aparecen en orden de `total_amount` descendente.
-7. El enlace de cada panel abre la pagina comparativa conservando el rango activo.
-
-### Navegacion desde los paneles
-
-- Cada panel incluye un enlace "Ver comparativa de ingresos B2B vs B2C" que lleva a la pagina de la seccion 4.
-- El enlace se construye con el rango activo (`start_date` y `end_date`, si estan definidos) para que la pagina muestre el mismo periodo.
-
-### Decision pendiente de enrutado
-
-El proyecto no tiene enrutador. Opciones:
-
-- **A (recomendada):** añadir `react-router` y definir la ruta `/ingresos/comparativa-b2b-b2c`. Es una dependencia nueva y debe aprobarse.
-- **B:** sin dependencia, mostrar la pagina cuando la URL coincide con `window.location.pathname`, gestionado con el estado de `App`. Requiere mas codigo propio y no permite navegacion atras de forma natural.
-
-Hasta que se decida, la ruta es provisional y el enlace de los paneles no esta implementado.
-
-## 4. Pagina comparativa de ingresos B2B vs B2C (nueva)
-
-> **Superada:** esta seccion describe el diseno anterior (grafico mensual). La especificacion vigente esta en `funcionalidad-3-comparativa.md`.
-
-**Ruta:** `/ingresos/comparativa-b2b-b2c` (provisional, ver decision de enrutado).
-
-**Objetivo:** comparar, mes a mes, los ingresos del segmento B2B frente al segmento B2C, para ver que segmento aporta mas y como evoluciona cada uno.
-
-**Componente de pagina:** `IncomeSegmentComparisonPage` (`frontend/src/pages/income-segment-comparison-page.tsx`, propuesto). Es el contenedor: lee el rango de la query string, lanza las dos solicitudes y pasa los datos unidos a `B2BvsB2CIncomeChart`.
-
-**Componente de grafico:** `B2BvsB2CIncomeChart` (`frontend/src/components/dashboard/b2b-vs-b2c-income-chart.tsx`, propuesto).
-
-**Tipo de grafico:** barras agrupadas (`BarChart` de Recharts), una agrupacion por mes y dos barras por agrupacion (B2B y B2C).
-
-**Justificacion:** el requisito es comparar dos grupos en magnitud absoluta de ingresos. Con pocos periodos (un maximo de doce meses con el rango por defecto), las barras agrupadas permiten comparar cada mes lado a lado y leer los valores. Una linea seria util para la tendencia, pero hace menos evidente la diferencia en un mismo mes; queda como alternativa si el PM la prefiere.
-
-**Ejes y leyenda:**
-
-- Eje X: periodo mensual, etiquetado con el mismo formato que el resto del dashboard (`formatMonthYearLabel`, por ejemplo "Jan 2026"). Si hay muchos meses en pantalla pequeña, se muestran etiquetas alternas en lugar de rotarlas.
-- Eje Y: ingresos en moneda con `formatCurrency` (USD, sin decimales, como en el resto del dashboard), comenzando en `0`.
-- Leyenda: "B2B" y "B2C", visibles debajo del grafico. Los colores se distinguen tambien por la leyenda textual, no solo por color.
-- Tooltip: periodo, y para cada segmento su ingreso (`formatCurrency`). Si un segmento no tiene movimientos en ese periodo, indica "sin movimientos".
-
-**Origen de datos:** dos solicitudes a `GET /api/metrics/summary?group_by=month&operation_type=income&business_type=B2B` y la misma con `business_type=B2C`, con `start_date` y `end_date` si hay rango. Se lee el campo `income` de cada fila; `outcome` y `net` no se usan en esta pagina.
-
-**Union de datos en cliente:** las dos respuestas se unen por `period`. Un periodo presente solo en un segmento toma `0` para el otro (supuesto, ver dudas). Las filas quedan ordenadas por `period` ascendente, que es el orden que devuelve la API.
-
-**Filtros y periodo:** la pagina usa el mismo `DateRangeFilter` de la seccion 1. El rango se toma de la query string (`start_date`, `end_date`) y, al cambiarlo, se actualiza la URL. El encabezado muestra el periodo derivado del rango ("Todo el periodo disponible" si no hay fechas), no una constante.
-
-**Estados:**
-
-- **Carga:** `Skeleton` con la forma del grafico (titulo, area de barras y leyenda). No se muestra un grafico vacio mientras carga.
-- **Vacio:** ambas respuestas son `[]` o todos los valores de `income` son `0`. Mensaje "No hay ingresos en el periodo seleccionado." y el `DateRangeFilter` sigue disponible para cambiar el rango.
-- **Error:** si falla cualquiera de las dos solicitudes, se muestra error para toda la comparacion con boton "Reintentar". No se muestra un grafico con un solo segmento, porque seria una comparacion parcial.
-
-**Responsive:**
-
-- Contenedor a ancho completo (`ResponsiveContainer width="100%"`).
-- Altura de 280 px en movil y 400 px desde `sm` en adelante.
-- En movil, la leyenda queda debajo del grafico y las etiquetas del eje X se reducen o se alternan.
-- Sin desplazamiento horizontal de la pagina en ningun ancho.
-
-**Accesibilidad:**
-
-- El grafico tiene `role="img"` y un `aria-label` con el resumen: segmentos comparados, rango y el mes con mayor ingreso de cada uno.
-- Tabla de datos equivalente, visible debajo del grafico o desplegable con un boton, con columnas periodo, B2B y B2C. Permite leer las cifras sin usar el raton y sustituye al tooltip para usuarios de teclado.
-- Los colores de las barras cumplen un contraste minimo de 3:1 frente al fondo de la tarjeta (criterio para elementos graficos).
-- Las barras no dependen solo del color: la leyenda es textual y la tabla de datos repite los valores.
-- Los controles del `DateRangeFilter` y el boton de reintento son accesibles por teclado con foco visible.
-
-**Criterios de aceptacion:**
-
-1. La pagina tiene una ruta propia y no esta dentro de los paneles de la seccion 3.
-2. El grafico compara ingresos (`income`) de B2B y B2C por mes, y ninguna serie usa gastos.
-3. Cada barra del grafico coincide con el campo `income` de la respuesta de `summary` del segmento y periodo correspondiente.
-4. Un periodo presente solo en un segmento muestra `0` para el otro y el tooltip indica "sin movimientos".
-5. Con el rango definido en la query string, ambas solicitudes usan `start_date` y `end_date`, y la pagina muestra ese periodo en el encabezado.
-6. Si falta un segmento por error, la pagina muestra error completo y no un grafico parcial.
-7. Hay skeleton durante la carga, mensaje de vacio sin error cuando no hay ingresos, y tabla de datos equivalente accesible por teclado.
-8. Los paneles de la seccion 3 enlazan a esta pagina conservando el rango activo.
+- Pagina nueva `IncomeComparisonPage`, con dos paneles en paralelo (B2B y B2C). Cada panel (`IncomeCategoryPanel`) muestra categoria, total de ingresos y porcentaje sobre el total de su grupo.
+- Un unico grafico (`B2BvsB2CIncomeChart`) debajo de los paneles compara el total de ingresos de B2B frente a B2C.
+- Filtro de rango de fechas (`DateRangeFilter`) compartido con la funcionalidad 1.
+- Consultas: `GET /api/metrics/categories/top?operation_type=income&limit=5&business_type=<B2B|B2C>` (una por segmento) y `GET /api/metrics/facets` (catalogo y limites de fecha).
 
 ## Convenciones de implementacion
 
@@ -336,10 +202,10 @@ Fuentes revisadas antes de esta spec: `README.md`, `memory-bank/`, `verification
 2. Se aceptan coma y punto como separador decimal.
 3. No se limita el numero de decimales del umbral dentro del rango.
 4. El input de umbral se deshabilita mientras hay una peticion de alertas en curso.
-5. Los porcentajes de la seccion 3 usan un decimal y redondeo mitad hacia arriba; la suma puede no ser exactamente 100.0.
+5. Los porcentajes de la funcionalidad 3 usan un decimal y redondeo mitad hacia arriba; la suma puede no ser exactamente 100.0.
 6. En la pagina comparativa, un mes sin movimientos para un segmento se representa como `0`.
 7. El grafico es de barras agrupadas; la linea queda como alternativa.
-8. Los dos paneles de la seccion 3 son independientes: si falla uno, el otro se muestra. La pagina comparativa, en cambio, muestra error completo.
+8. Los dos paneles de la funcionalidad 3 son independientes: si falla uno, el otro se muestra. La pagina comparativa, en cambio, muestra error completo.
 9. La moneda es USD sin decimales, igual que el resto del dashboard.
 10. Si los facets fallan, los inputs de fecha siguen activos y el filtro no se bloquea.
 11. Una fecha escrita a mano fuera de `min_date`..`max_date` muestra aviso y no lanza la consulta.
@@ -356,4 +222,4 @@ Fuentes revisadas antes de esta spec: `README.md`, `memory-bank/`, `verification
 5. **Informacion de la API en produccion:** en los datos generados, los ingresos solo tienen categorias `sales` y `others`, por lo que el panel B2B o B2C tendra como mucho dos filas. ¿Los datos reales pueden tener mas categorias de ingreso?
 6. **Meses sin movimientos:** ¿se muestra `0` o un hueco en el grafico cuando un segmento no tiene movimientos en un mes?
 7. **Tipo de grafico:** ¿barras agrupadas (propuesta) o lineas?
-8. **Error en paneles de la seccion 3:** ¿mostrar error por panel (propuesta) o error completo como en la version anterior?
+8. **Error en paneles de la funcionalidad 3:** ¿mostrar error por panel (propuesta) o error completo?

@@ -17,8 +17,8 @@ Verificacion de referencia: `backend/app/routes.py` (rutas, parametros, enums y 
 | **F3.** Dos paneles, B2B y B2C | Rediseñado como dos paneles (antes, una tabla combinada) | La API acepta un solo `business_type` por solicitud; no devuelve B2B y B2C juntos | Dos solicitudes en paralelo a `/api/metrics/categories/top`, una por segmento |
 | **F3.** Por panel: categoria, total y porcentaje sobre el total de su grupo | Especificado: el porcentaje se calcula en cliente como `total_amount / suma del grupo` | La API no calcula porcentajes ni totales de grupo | Calculo en cliente. Denominador = suma de todas las categorias del segmento, con `limit=20` para que ninguna quede fuera (ver supuestos) |
 | **F3.** Orden de filas y estados (carga, vacio, error) | Especificado por panel | La API ordena por `total_amount` descendente | Se conserva el orden de la API |
-| **F3.** Navegacion hacia la pagina comparativa | Especificada en `components.md` | El backend no define rutas de pagina | Ruta cliente y decision de enrutado pendiente (ver dudas) |
-| **Pagina nueva.** Grafico comparativo de ingresos B2B vs B2C | Especificada como pagina propia en `components.md` | `/api/metrics/summary` devuelve un solo segmento por solicitud y no hay serie conjunta. `/api/metrics/comparison` **no** sirve: compara un segmento con su periodo anterior, no B2B contra B2C | Dos solicitudes a `/api/metrics/summary?group_by=month&operation_type=income&business_type=B2B|B2C`, leyendo `income`, unidas por `period` en cliente |
+| **F3.** Navegacion hacia la pagina comparativa | Especificada en `funcionalidad-3-comparativa.md` | El backend no define rutas de pagina | Ruta cliente y decision de enrutado pendiente (ver dudas) |
+| **Pagina nueva.** Grafico comparativo de ingresos B2B vs B2C | Especificada en `funcionalidad-3-comparativa.md` | Ninguna: se usa `categories/top` con `operation_type=income` y `limit=5`, y el total del grupo se suma en cliente | Totales de grupo calculados en cliente |
 | **Pagina nueva.** Filtro de periodo | Usa el mismo `DateRangeFilter` que la funcionalidad 1 | Ninguna | Rango pasado por query string (`start_date`, `end_date`) |
 
 ## Desajustes entre el wording del PM y los campos reales de la API
@@ -79,50 +79,16 @@ La API puede devolver un array vacio. No entrega `severity`, `category`, texto e
 
 **Umbral (requisito F2):** input con rango 0.01 a 1.0 inclusive y valor por defecto 0.3, en formato decimal. Se envia como `threshold=<numero>` (por ejemplo `threshold=0.3`). La API no impone maximo; el limite superior lo aplica el cliente. Detalle de validacion y estados en `components.md`.
 
-## 3. Ingresos por categoria: paneles B2B y B2C (F3)
+## 3. Ingresos por categoria B2B vs B2C (F3)
 
-**Wording del PM:** "Ingresos, no gastos. Dos paneles: B2B y B2C. Cada uno muestra categoria, total y porcentaje sobre el total de su grupo."
+Especificacion vigente en `funcionalidad-3-comparativa.md`.
 
-**Endpoint:** `GET /api/metrics/categories/top`, una solicitud por panel.
-
-**Solicitud por panel:**
-
-- `operation_type=income` (requisito: ingresos, no gastos).
-- `business_type=B2B` o `business_type=B2C` (una por panel).
-- `limit=20` (maximo permitido por la API; ver calculo de porcentaje).
-- `start_date` y `end_date` opcionales, tomados del `DateRangeFilter` de la funcionalidad 1.
-
-**Respuesta:** `CategoryEntry[]` con `category`, `operation_type` (siempre `income`) y `total_amount`, ordenado por `total_amount` descendente. `CategoryEntry` no incluye `business_type`; el segmento lo define la solicitud.
-
-**Calculo del porcentaje:**
-
-- `total_grupo` = suma de `total_amount` de todas las filas devueltas por la solicitud del segmento.
-- `porcentaje_fila` = `total_amount / total_grupo * 100`.
-- Redondeo: a un decimal, mitad hacia arriba, y se muestra con el formato `"NN.N %"`. El calculo usa el valor sin redondear de `total_amount`.
-- Si `total_grupo` es `0` o no hay filas, el porcentaje no se calcula: se muestra `"—"` y no se divide.
-- La suma de porcentajes mostrados puede diferir de 100.0 por redondeo. Es esperado y no se corrige forzando los valores.
-- Como `limit=20` es mayor que el numero de categorias validas (5), la API nunca trunca la lista: el denominador es el total real del segmento.
-
-**Diferencias y resoluciones:**
-
-- La API no devuelve porcentajes ni totales de grupo. Resolucion: calculo en cliente como se indica arriba. No se anade ningun endpoint.
-- La API no devuelve B2B y B2C en una sola respuesta. Resolucion: dos solicitudes en paralelo; cada panel conserva su propia respuesta.
-
-## 4. Pagina comparativa de ingresos B2B vs B2C (nueva)
-
-**Objetivo:** comparar, mes a mes, los ingresos del segmento B2B frente al segmento B2C.
-
-**Endpoint:** `GET /api/metrics/summary` con `group_by=month`, `operation_type=income` y `business_type` (una solicitud por segmento). Se lee el campo `income` de cada fila.
-
-**Por que `summary` y no otro endpoint:**
-
-- `summary` es la unica ruta con serie temporal por periodo, `group_by` y `business_type`.
-- `comparison` no sirve: devuelve un neto por segmento frente a su periodo anterior, no una serie ni una diferencia B2B menos B2C.
-- `categories/top` no tiene dimension temporal.
-
-**Union en cliente:** las dos respuestas se unen por `period`. Si un periodo aparece solo en un segmento, el valor del otro segmento se toma como `0` y se indica en el tooltip como "sin movimientos". Este comportamiento es un supuesto (ver dudas).
-
-**Diferencia con la API:** no existe una serie conjunta B2B/B2C. Resolucion: union en cliente, sin cambiar el backend.
+- **Endpoint:** `GET /api/metrics/categories/top`, una peticion por segmento.
+- **Query:** `operation_type=income`, `limit=5`, `business_type` (`B2B` o `B2C`), `start_date` y `end_date` opcionales.
+- **Respuesta:** `TopCategoryItem[]` (`category`, `operation_type`, `total_amount`), ordenada por `total_amount` descendente.
+- **Calculos en cliente:** total del grupo = suma de `total_amount` de las filas del segmento; porcentaje de cada fila = `total_amount / total del grupo * 100`.
+- **Grafico:** usa los totales de los grupos, sin consultas adicionales. No usa `/api/metrics/summary`.
+- **Catalogo:** `GET /api/metrics/facets` aporta las categorias y los limites de fecha, sin separar por segmento (desajuste D12).
 
 ## Estado de integracion en el dashboard
 
